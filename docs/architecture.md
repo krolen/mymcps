@@ -37,7 +37,7 @@ Tool names below are explicit local decorator names. Chrome tools are discovered
 
 `resource://time` also returns server-local ISO time. `Context` parameters in Python tool functions are injected by FastMCP, not client inputs.
 
-`SearchResult` contains `title`, `url`, `content`, `score`, and `engine`. `WebSearchResponse` contains `query`, `result_count`, `results`, `engines_used`, and optional `search_time`, `fallback`, `error`, `instruction`. The normal search path does not calculate search time or mark fallback usage. `CrawlResult` contains `url`, `content`, `success`, and optional `error`; `CrawlResponse` wraps a `results` list. Crawl failures normally return empty content with `success=false`.
+`SearchResult` contains `title`, `url`, `content`, `score`, and `engine`. `WebSearchResponse` contains `query`, `result_count`, `results`, `engines_used`, and optional `search_time`, `fallback`, `error`, `instruction`. The normal search path does not calculate search time or mark fallback usage. `CrawlResult` contains the requested `url`, `content`, `success`, and optional `error`, `status_code`, and `final_url`. `CrawlResponse` wraps a `results` list. Crawl failures return empty content with `success=false`.
 
 Example MCP argument payloads:
 
@@ -85,6 +85,8 @@ Validation accepts absolute HTTP(S) URLs and valid nonzero ports. All locally re
 Configuration deep-merges defaults with matching domain overrides. Four rotating viewports and two randomly selected user agents bound default browser profiles to eight. Consecutive default viewport choices differ. Explicit domain settings override defaults. `BrowserConfig.headers` is cleared because the remote API rejects it. `session_id` is not passed through as remote session state.
 
 The SDK crawl HTTP budget is 45 seconds, including the explicit `hooks_timeout` argument. Default navigation timeout is 20 seconds, selector wait timeout five seconds, and post-render delay 0.2 seconds (one second for Google). Markdown uses a dynamic pruning filter at threshold 0.48 with minimum word threshold five. Markdown extraction prefers `fit_markdown`; HTML is returned when requested for a single URL. Batch extraction always uses Markdown.
+
+Both crawl tools use the HTTP status from browser navigation, preferring the status after redirects when supplied by the SDK. HTTP 4xx and 5xx responses are reported as failures before the tool selects Markdown or HTML for its output. The tools also detect missing-page templates with a title starting with “Page Not Found” and a matching main heading. This can surface a missing page even when the server returns HTTP 200.
 
 Timeouts become failure results; wrapped SDK HTTP timeouts are identified through their exception chain. External cancellation propagates. Logs include outcome, stage, queue duration, and total duration. The Medium override contains scroll settings that the current run-config factory does not consume; declaring a configuration key does not automatically forward it to the SDK.
 

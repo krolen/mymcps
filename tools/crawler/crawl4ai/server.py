@@ -8,8 +8,9 @@ functionality using the crawl4ai library.
 import asyncio
 import os
 from contextlib import asynccontextmanager
-from typing import List, Optional
+from http import HTTPStatus
 
+from bs4 import BeautifulSoup, SoupStrainer
 from crawl4ai.docker_client import Crawl4aiDockerClient
 from fastmcp import FastMCP, Context
 
@@ -42,6 +43,55 @@ def get_html_content(result) -> str:
     """Extract HTML content from a crawl result."""
     return getattr(result, 'html', 'No HTML content available')
 
+
+def is_missing_page(html: str) -> bool:
+    """Recognize an explicit missing-page template before Markdown pruning."""
+    page = BeautifulSoup(html, "html.parser", parse_only=SoupStrainer(["title", "h1"]))
+    if page.title is None:
+        return False
+
+    title = " ".join(page.title.get_text(" ", strip=True).lower().split())
+    if not title.startswith("page not found"):
+        return False
+
+    return any(
+        " ".join(heading.get_text(" ", strip=True).lower().split()) == "page not found"
+        for heading in page.find_all("h1")
+    )
+
+
+def build_crawl_result(url: str, result, extract_markdown: bool = True) -> CrawlResult:
+    status_code = getattr(result, "redirected_status_code", None)
+    if status_code is None:
+        status_code = getattr(result, "status_code", None)
+    final_url = getattr(result, "redirected_url", None)
+
+    error = None
+    if status_code is not None and 400 <= status_code < 600:
+        error = f"HTTP {status_code}"
+        try:
+            error += f" {HTTPStatus(status_code).phrase}"
+        except ValueError:
+            # Sites can return nonstandard HTTP error codes.
+            pass
+    elif not is_success(result):
+        error = get_error(result)
+    elif is_missing_page(get_html_content(result) or ""):
+        error = "Page not found (detected from the page title and heading)"
+
+    if error is not None:
+        health_logger.log_event("crawl", url, "error", error)
+        return CrawlResult(
+            url=url, content="", success=False, error=error,
+            status_code=status_code, final_url=final_url,
+        )
+
+    health_logger.log_event("crawl", url, "success")
+    content = get_markdown_content(result) if extract_markdown else get_html_content(result)
+    return CrawlResult(
+        url=url, content=content, success=True,
+        status_code=status_code, final_url=final_url,
+    )
 
 
 @asynccontextmanager
@@ -79,6 +129,7 @@ async def crawl_url(ctx: Context, url: str, extract_markdown: bool = True, sessi
     """
     Crawl a specific URL and extract its content using stealth configurations.
     Use this tool when you already have a target URL and need its markdown or HTML content for analysis.
+    HTTP errors and detected missing pages return success=false.
 
     Args:
         url: The URL to crawl.
@@ -91,25 +142,7 @@ async def crawl_url(ctx: Context, url: str, extract_markdown: bool = True, sessi
 
     client = ctx.lifespan_context["crawler"]
     result = await client.crawl_single_url(url, session_id=session_id)
-
-    if not is_success(result):
-        error_msg = get_error(result)
-        health_logger.log_event('crawl', url, 'error', error_msg)
-        return CrawlResult(
-            url=url,
-            content="",
-            success=False,
-            error=error_msg
-        )
-
-    health_logger.log_event('crawl', url, 'success')
-
-    content = get_markdown_content(result) if extract_markdown else get_html_content(result)
-    return CrawlResult(
-        url=url,
-        content=content,
-        success=True
-    )
+    return build_crawl_result(url, result, extract_markdown)
 
 
 @mcp.tool(
@@ -118,6 +151,7 @@ async def crawl_url(ctx: Context, url: str, extract_markdown: bool = True, sessi
 async def crawl_multiple_urls(ctx: Context, urls: list[str], session_id: str = None) -> CrawlResponse:
     """
     Crawl multiple URLs in parallel (respecting the global concurrency limit).
+    HTTP errors and detected missing pages return success=false for the affected URL.
 
     Args:
         ctx: The MCP context.
@@ -138,27 +172,7 @@ async def crawl_multiple_urls(ctx: Context, urls: list[str], session_id: str = N
     tasks = [crawl_with_limit(url) for url in urls]
     all_results = await asyncio.gather(*tasks)
 
-    crawl_results = []
-    for url, result in all_results:
-        if is_success(result):
-            health_logger.log_event('crawl', url, 'success')
-            content = get_markdown_content(result)
-            crawl_results.append(CrawlResult(
-                url=url,
-                content=content,
-                success=True
-            ))
-        else:
-            error_msg = get_error(result)
-            health_logger.log_event('crawl', url, 'error', error_msg)
-            crawl_results.append(CrawlResult(
-                url=url,
-                content="",
-                success=False,
-                error=error_msg
-            ))
-
-    return CrawlResponse(results=crawl_results)
+    return CrawlResponse(results=[build_crawl_result(url, result) for url, result in all_results])
 
 
 # Removed redundant deep_merge as it is now part of Crawl4AIClient._deep_merge

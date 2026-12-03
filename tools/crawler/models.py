@@ -7,6 +7,12 @@ class CrawlResult(BaseModel):
     content: str
     success: bool
     error: Optional[str] = None
+    status_code: int | None = Field(
+        default=None, description="HTTP status from browser navigation, after redirects when available."
+    )
+    final_url: str | None = Field(
+        default=None, description="URL where the browser landed, when available. The url field is the requested URL."
+    )
 
 
 class CrawlResponse(BaseModel):
