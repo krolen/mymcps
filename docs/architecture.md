@@ -29,8 +29,8 @@ Tool names below are explicit local decorator names. Chrome tools are discovered
 | --- | --- | --- |
 | `web_search` | `query`; `search_engines=['google','duckduckgo','bing','brave']`; `time_range=None`; `language='en-US'`; `limit=20` | `WebSearchResponse` |
 | `web_search_engines` | None | Engine descriptions, categories, `supports_time_range`, supported ranges |
-| `web_crawl_url` | `url`; `extract_markdown=True`; `session_id=None` | `CrawlResult` |
-| `web_crawl_multiple_urls` | `urls`; `session_id=None` | `CrawlResponse` with ordered results |
+| `web_crawl_url` | `url`; `extract_markdown=True`; `session_id=None`; `prune_markdown=True` | `CrawlResult` |
+| `web_crawl_multiple_urls` | `urls`; `session_id=None`; `prune_markdown=True` | `CrawlResponse` with ordered results |
 | `utils_time` | None | Server-local ISO datetime string, without timezone offset |
 | `chrome_bridge_status` | None; exists only with bridge configured | `available`, `retry_after_seconds` |
 | `chrome_*` | Bridge-defined | Bridge-defined |
@@ -84,11 +84,13 @@ Validation accepts absolute HTTP(S) URLs and valid nonzero ports. All locally re
 
 Configuration deep-merges defaults with matching domain overrides. Four rotating viewports and two randomly selected user agents bound default browser profiles to eight. Consecutive default viewport choices differ. Explicit domain settings override defaults. `BrowserConfig.headers` is cleared because the remote API rejects it. `session_id` is not passed through as remote session state.
 
-The SDK crawl HTTP budget is 45 seconds, including the explicit `hooks_timeout` argument. Default navigation timeout is 20 seconds, selector wait timeout five seconds, and post-render delay 0.2 seconds (one second for Google). Markdown uses a dynamic pruning filter at threshold 0.48 with minimum word threshold five. Markdown extraction prefers `fit_markdown`; HTML is returned when requested for a single URL. Batch extraction always uses Markdown.
+The SDK crawl HTTP budget is 45 seconds, including the explicit `hooks_timeout` argument. The default navigation timeout is 20 seconds, selector wait timeout is five seconds, body visibility timeout is 10 seconds, and post-render delay is 1.5 seconds (one second for Google).
+
+Both crawl tools return `fit_markdown` by default. Crawl4AI uses a dynamic pruning filter at threshold 0.48 with minimum word threshold five. That filter can remove short labels and values from data-heavy pages. Pass `prune_markdown: false` to return Crawl4AI's `raw_markdown` before pruning. Raw Markdown is generated from cleaned HTML and can still lose markup and metadata during conversion. For the captured page HTML, call `web_crawl_url` with `extract_markdown: false`.
 
 Both crawl tools use the HTTP status from browser navigation, preferring the status after redirects when supplied by the SDK. HTTP 4xx and 5xx responses are reported as failures before the tool selects Markdown or HTML for its output. The tools also detect missing-page templates with a title starting with “Page Not Found” and a matching main heading. This can surface a missing page even when the server returns HTTP 200.
 
-Timeouts become failure results; wrapped SDK HTTP timeouts are identified through their exception chain. External cancellation propagates. Logs include outcome, stage, queue duration, and total duration. The Medium override contains scroll settings that the current run-config factory does not consume; declaring a configuration key does not automatically forward it to the SDK.
+Timeouts become failure results; wrapped SDK HTTP timeouts are identified through their exception chain. External cancellation propagates. Logs include outcome, stage, and durations for queueing, DNS validation, the remote call, and the overall crawl. The Medium override contains scroll settings that the current run-config factory does not consume; declaring a configuration key does not automatically forward it to the SDK.
 
 Cleanup polls `/monitor/requests?status=active` and `/monitor/browsers` every 30 seconds. It kills eligible browsers through `/monitor/actions/kill_browser` when idle more than 300 seconds, or when their signature matches an active request exceeding 60 seconds. Signature matching accepts either prefix direction. Protected (`killable=false`) browsers are never killed. Monitor failures return empty lists and log errors. The server also needs its own resource limits: client cancellation does not guarantee remote work stops. See the crawler README for deployment tuning.
 

@@ -164,12 +164,18 @@ class Crawl4AIClient:
             delay_before_return_html=crawl_settings.get("delay_before_return_html", 0.2),
             wait_until=crawl_settings.get("wait_until", "domcontentloaded"),
             page_timeout=crawl_settings.get("page_timeout", 20_000),
+            body_visibility_timeout=crawl_settings.get("body_visibility_timeout", 1_000),
+            ignore_body_visibility=crawl_settings.get("ignore_body_visibility", True),
+            remove_overlay_elements=crawl_settings.get("remove_overlay_elements", False),
             wait_for=crawl_settings.get("wait_for"),
             wait_for_timeout=crawl_settings.get("wait_for_timeout", 5_000),
             locale=crawl_settings.get("locale"),
             timezone_id=crawl_settings.get("timezone_id"),
             markdown_generator=md_generator,
             only_text=True,
+            exclude_external_links=True,
+            exclude_social_media_links=True,
+            exclude_external_images=True,
         )
 
         return config
@@ -179,6 +185,8 @@ class Crawl4AIClient:
         started = time.monotonic()
         stage = "queue"
         queue_seconds = None
+        validation_seconds = None
+        remote_started = None
         outcome = "error"
         try:
             # Include admission and DNS in the deadline, not just HTTP I/O.
@@ -186,10 +194,15 @@ class Crawl4AIClient:
                 async with self.semaphore:
                     queue_seconds = time.monotonic() - started
                     stage = "validation"
-                    await self._validate_crawl_url(url)
+                    validation_started = time.monotonic()
+                    try:
+                        await self._validate_crawl_url(url)
+                    finally:
+                        validation_seconds = time.monotonic() - validation_started
                     browser_config = self._get_browser_config(url, session_id)
                     crawler_config = self._get_run_config(url, session_id)
                     stage = "crawl"
+                    remote_started = time.monotonic()
                     result = await self.client.crawl(
                         urls=[url],
                         browser_config=browser_config,
@@ -226,9 +239,11 @@ class Crawl4AIClient:
             return ErrorResult(str(exc))
         finally:
             logger.info(
-                "Crawl outcome=%s stage=%s queue_seconds=%s total_seconds=%.3f",
+                "Crawl outcome=%s stage=%s queue_seconds=%s validation_seconds=%s remote_seconds=%s total_seconds=%.3f",
                 outcome, stage,
                 round(queue_seconds, 3) if queue_seconds is not None else None,
+                round(validation_seconds, 3) if validation_seconds is not None else None,
+                round(time.monotonic() - remote_started, 3) if remote_started is not None else None,
                 time.monotonic() - started,
             )
 

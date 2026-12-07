@@ -32,11 +32,11 @@ def get_error(result, default: str = "Unknown error") -> str:
     return getattr(result, 'error', None) or getattr(result, 'error_message', None) or default
 
 
-def get_markdown_content(result) -> str:
-    """Extract markdown content from a crawl result, preferring fit_markdown."""
-    if hasattr(result, 'markdown') and hasattr(result.markdown, 'fit_markdown'):
-        return result.markdown.fit_markdown
-    return getattr(result, 'markdown', 'No markdown content available')
+def get_markdown_content(result, *, prune_markdown: bool = True) -> str:
+    """Select the requested Markdown variant from the crawl result."""
+    markdown = getattr(result, 'markdown', 'No markdown content available')
+    field = 'fit_markdown' if prune_markdown else 'raw_markdown'
+    return getattr(markdown, field, markdown)
 
 
 def get_html_content(result) -> str:
@@ -60,7 +60,9 @@ def is_missing_page(html: str) -> bool:
     )
 
 
-def build_crawl_result(url: str, result, extract_markdown: bool = True) -> CrawlResult:
+def build_crawl_result(
+    url: str, result, extract_markdown: bool = True, *, prune_markdown: bool = True,
+) -> CrawlResult:
     status_code = getattr(result, "redirected_status_code", None)
     if status_code is None:
         status_code = getattr(result, "status_code", None)
@@ -87,7 +89,10 @@ def build_crawl_result(url: str, result, extract_markdown: bool = True) -> Crawl
         )
 
     health_logger.log_event("crawl", url, "success")
-    content = get_markdown_content(result) if extract_markdown else get_html_content(result)
+    content = (
+        get_markdown_content(result, prune_markdown=prune_markdown)
+        if extract_markdown else get_html_content(result)
+    )
     return CrawlResult(
         url=url, content=content, success=True,
         status_code=status_code, final_url=final_url,
@@ -125,16 +130,30 @@ mcp = FastMCP(name="crawl4ai-crawler", lifespan=lifespan)
 @mcp.tool(
     name="web_crawl_url"
 )
-async def crawl_url(ctx: Context, url: str, extract_markdown: bool = True, session_id: str | None = None) -> CrawlResult:
+async def crawl_url(
+    ctx: Context,
+    url: str,
+    extract_markdown: bool = True,
+    session_id: str | None = None,
+    prune_markdown: bool = True,
+) -> CrawlResult:
     """
     Crawl a specific URL and extract its content using stealth configurations.
     Use this tool when you already have a target URL and need its markdown or HTML content for analysis.
     HTTP errors and detected missing pages return success=false.
 
+    Use pruned Markdown for summaries of articles and other prose. Set
+    prune_markdown=false when the task needs exact values, tables, lists, labels,
+    or complete coverage. If unsure, start with raw Markdown. If a pruned result
+    omits requested information, retry with prune_markdown=false before concluding
+    the page lacks it.
+
     Args:
         url: The URL to crawl.
         extract_markdown: Whether to return the content as markdown. Defaults to True.
         session_id: retained for API compatibility; remote Crawl4AI requests do not support session reuse.
+        prune_markdown: Return pruned Markdown by default. Set to False for raw Markdown,
+            which can retain structured data omitted by pruning. Applies only to Markdown output.
     """
     print("CTX ATTRS:", dir(ctx))
     print("LIFESPAN:", getattr(ctx, 'lifespan_context', 'NOT FOUND'))
@@ -142,21 +161,31 @@ async def crawl_url(ctx: Context, url: str, extract_markdown: bool = True, sessi
 
     client = ctx.lifespan_context["crawler"]
     result = await client.crawl_single_url(url, session_id=session_id)
-    return build_crawl_result(url, result, extract_markdown)
+    return build_crawl_result(url, result, extract_markdown, prune_markdown=prune_markdown)
 
 
 @mcp.tool(
     name="web_crawl_multiple_urls"
 )
-async def crawl_multiple_urls(ctx: Context, urls: list[str], session_id: str = None) -> CrawlResponse:
+async def crawl_multiple_urls(
+    ctx: Context, urls: list[str], session_id: str = None, prune_markdown: bool = True,
+) -> CrawlResponse:
     """
     Crawl multiple URLs in parallel (respecting the global concurrency limit).
     HTTP errors and detected missing pages return success=false for the affected URL.
+
+    Use pruned Markdown for summaries of articles and other prose. Set
+    prune_markdown=false when the task needs exact values, tables, lists, labels,
+    or complete coverage. If unsure, start with raw Markdown. If a pruned result
+    omits requested information, retry the affected URLs with prune_markdown=false
+    before concluding the pages lack it.
 
     Args:
         ctx: The MCP context.
         urls: A list of URLs to crawl.
         session_id: retained for API compatibility; remote Crawl4AI requests do not support session reuse.
+        prune_markdown: Return pruned Markdown by default. Set to False for raw Markdown,
+            which can retain structured data omitted by pruning.
     """
     crawler = ctx.lifespan_context["crawler"]
 
@@ -172,7 +201,10 @@ async def crawl_multiple_urls(ctx: Context, urls: list[str], session_id: str = N
     tasks = [crawl_with_limit(url) for url in urls]
     all_results = await asyncio.gather(*tasks)
 
-    return CrawlResponse(results=[build_crawl_result(url, result) for url, result in all_results])
+    return CrawlResponse(results=[
+        build_crawl_result(url, result, prune_markdown=prune_markdown)
+        for url, result in all_results
+    ])
 
 
 # Removed redundant deep_merge as it is now part of Crawl4AIClient._deep_merge

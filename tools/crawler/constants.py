@@ -39,9 +39,14 @@ DEFAULT_CONFIG = {
         "avoid_ads": True,
     },
     "crawl": {
-        "delay_before_return_html": 0.2,
+        "delay_before_return_html": 1.5,
         "wait_until": "domcontentloaded",
         "page_timeout": 20_000,
+        # Hidden bodies can otherwise incur Crawl4AI's full 30-second wait,
+        # even when ignore_body_visibility=True. Bound that optional wait.
+        "body_visibility_timeout": 10_000,
+        "ignore_body_visibility": True,
+        "remove_overlay_elements": False,
         "wait_for": None,
         "wait_for_timeout": 5_000,
         "locale": "en-US",

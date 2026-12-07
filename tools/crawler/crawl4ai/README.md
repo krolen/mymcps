@@ -7,14 +7,22 @@ The client uses Crawl4AI 0.9.5. Defaults live in `tools/crawler/constants.py`:
 - HTTP timeout: 45 seconds. The SDK also uses `hooks_timeout` as its explicit
   `/crawl` HTTP timeout, so setting only the Docker client's timeout is insufficient.
 - Navigation timeout: 20,000 ms; selector wait timeout: 5,000 ms.
-- HTML rendering delay: 0.2 seconds, with 1 second for Google.
+- Body visibility timeout: 10,000 ms instead of the SDK's 30,000 ms default.
+  `ignore_body_visibility=True` allows extraction to proceed after this bounded
+  wait; it does not bypass the wait itself. Overlay removal stays disabled.
+- HTML rendering delay: 1.5 seconds, with 1 second for Google.
 
 `DOMAIN_CONFIGS` can override `page_timeout`, `wait_until`, `wait_for`,
-`wait_for_timeout`, and `delay_before_return_html`. For pages that render content
+`wait_for_timeout`, `delay_before_return_html`, `body_visibility_timeout`,
+`ignore_body_visibility`, and `remove_overlay_elements`. For pages that render content
 asynchronously, prefer a bounded `wait_for` such as `css:article` over increasing
 fixed sleeps. Zero rendering delay is supported. Validate content completeness
 when tuning a domain. Navigation and selector timeouts are not total crawl limits.
 Batch calls retain their concurrency limit of five and can take multiple waves.
+
+When the captured HTML contains the data you need, `prune_markdown: false`
+returns Markdown before pruning. Use this on either crawl tool to retain short
+labels, values, and other content the pruning filter may drop.
 
 Viewport variation is required: the project has experienced bans when using a
 fixed viewport. Each request randomly selects from four sizes (1280×720,
@@ -75,7 +83,9 @@ merging them. The server deadline bounds work even if an HTTP client disconnect
 is not propagated as cancellation. Context recycling bounds accumulated browser
 state without starting a new Chromium process on every request.
 
-Client logs report outcome, stage, queue time, and total time. Use these alongside
+Client logs report outcome, stage, queue time, DNS validation time, remote-call
+time, and total time. Remote-call time includes all work on the remote service;
+it does not distinguish remote queueing, navigation, and extraction. Use these alongside
 remote browser creation/reuse counts, memory, and extracted content completeness
 to compare cold and warm requests before changing concurrency.
 
@@ -94,3 +104,22 @@ CRAWL4AI_LIVE_TESTS=1 .venv/bin/python -m pytest tests/tools/crawler/crawl4ai/te
 The live check crawls CTV's Toronto listing and a linked article, verifies news
 content and article links, and records durations, HTTP status, markdown, HTML,
 and browser pool snapshots in the printed pytest temporary directory.
+
+## Applying the latency change
+
+Restart the MCP service after deploying the updated source. This repository's
+Compose setup runs a NAS-mounted source directory; editing a different local
+checkout does not update that mount automatically. No deployment or remote
+restart is performed by the source change.
+
+The shorter body-visibility wait addresses a known optional wait, not every
+slow crawl. Pages that need asynchronous content should use a domain-specific
+`wait_for` selector and, where necessary, a longer body visibility timeout.
+Review content completeness on those domains. The local SDK does not support
+`crawl_timeout`, so that field is deliberately not sent.
+
+Client deadlines do not establish that remote pages were cancelled. Check the
+remote server's wall-clock deadline and page cleanup independently. Stale
+monitor entries and remote work outliving a client timeout remain separate
+investigations. Browser rotation, cleanup, and the existing client deadlines
+are preserved by this change.
